@@ -233,8 +233,7 @@ function closeFull() { const m = document.getElementById("modal"); m.style.displ
     if (!P.has(e.pointerId)) return;
     P.delete(e.pointerId);
     if (g && P.size === 0) {
-      if (!g.moved && !g.big) openFull(g.code);
-      else if (g.moved) { const code = g.code; cancelAnimationFrame(raf); redraw(code); }
+      if (g.moved) { const code = g.code; cancelAnimationFrame(raf); redraw(code); }
       g = null;
     } else if (g && P.size === 1) { const p = [...P.values()][0], v = view(g.code); Object.assign(g, { x0: p.x, y0: p.y, n0: v.n, e0: v.end, d0: 0 }); }
   };
