@@ -23,9 +23,9 @@ MIN_RISE = 0.20              # 전일 또는 시가 대비 상승률
 BB_N, BB_K = 20, 2.0
 MAX_DAYS_AFTER = 5           # D+5 까지
 TRACK_DAYS = 40              # 5일차 이후에도 관심 추적용으로 데이터를 유지하는 거래일 수
-TRACK_BARS = 45              # 추적 종목 카드 차트 봉 수 (페이지 용량 절약)
-LOOKBACK_DAYS = 200          # 받아올 달력일 수
-CHART_BARS = 70              # 카드 차트에 그릴 봉 수
+TRACK_BARS = 100             # 추적 종목(5일차 이후) 차트 봉 수 (약 5개월, 페이지 용량 절약)
+LOOKBACK_DAYS = 420          # 받아올 달력일 수 (약 1년 + 이평 계산분)
+CHART_BARS = 250             # 카드 차트 데이터 봉 수 (약 1년, 화면에서 확대·축소)
 WORKERS = 8
 
 KST = dt.timezone(dt.timedelta(hours=9))
@@ -103,6 +103,8 @@ def add_indicators(d):
         d["AmtEst"] = True
     d["MA5"] = c.rolling(5).mean()
     d["MA20"] = c.rolling(20).mean()
+    d["MA60"] = c.rolling(60).mean()
+    d["MA120"] = c.rolling(120).mean()
     sd = c.rolling(BB_N).std(ddof=0)
     d["BBM"] = c.rolling(BB_N).mean()
     d["BBU"] = d["BBM"] + BB_K * sd
@@ -127,7 +129,9 @@ def check(r):
 
 
 def r0(x, n=2):
-    return None if x is None or (isinstance(x, float) and np.isnan(x)) else round(float(x), n)
+    if x is None or (isinstance(x, float) and np.isnan(x)) or pd.isna(x):
+        return None
+    return int(round(float(x))) if n == 0 else round(float(x), n)
 
 
 def analyze(code, name, market, d, tracked_date=None):
@@ -175,8 +179,10 @@ def analyze(code, name, market, d, tracked_date=None):
         "o": [r0(x, 0) for x in tail["Open"]], "h": [r0(x, 0) for x in tail["High"]],
         "l": [r0(x, 0) for x in tail["Low"]], "c": [r0(x, 0) for x in tail["Close"]],
         "v": [int(x) for x in tail["Volume"]],
-        "u": [r0(x, 1) for x in tail["BBU"]], "lo": [r0(x, 1) for x in tail["BBL"]],
-        "m5": [r0(x, 1) for x in tail["MA5"]], "m20": [r0(x, 1) for x in tail["MA20"]],
+        "u": [r0(x, 0) for x in tail["BBU"]], "lo": [r0(x, 0) for x in tail["BBL"]],
+        "m5": [r0(x, 0) for x in tail["MA5"]], "m20": [r0(x, 0) for x in tail["MA20"]],
+        "m60": [r0(x, 0) for x in tail["MA60"]], "m120": [r0(x, 0) for x in tail["MA120"]],
+        "dt": [x.strftime("%y%m%d") for x in tail.index],
         "bo": bo_pos,
     }
     return {

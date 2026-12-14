@@ -47,6 +47,14 @@ svg{display:block;width:100%;height:auto;margin:10px 0 8px}
 .wbox{background:var(--bg);border-radius:10px;padding:9px 10px;margin-top:10px;display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
 textarea{width:100%;height:70px;font-size:12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);padding:6px}
 .btn{font-size:12.5px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:6px 10px;margin:4px 4px 0 0}
+.cw{touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.cw.big{touch-action:none}
+.cw svg{margin:10px 0 2px}
+.pc{display:flex;gap:5px;margin-bottom:8px}
+.pc .chip{padding:4px 9px}
+#modal{display:none;position:fixed;inset:0;z-index:20;background:var(--card);padding:max(14px,env(safe-area-inset-top)) 12px 20px;overflow:auto}
+.mhead{display:flex;justify-content:space-between;align-items:center;font-size:17px}
+.info{font-size:12.5px;min-height:36px;line-height:1.5;font-variant-numeric:tabular-nums}
 details{font-size:12.5px;color:var(--sub);margin:0 0 10px}
 details p{margin:6px 0;line-height:1.55}
 </style>
@@ -58,6 +66,7 @@ details p{margin:6px 0;line-height:1.55}
   <div class="tabs" id="tabs"></div>
   <div class="bar" id="bar"></div>
 </header>
+<div id="modal"></div>
 <main>
   <details><summary>장대양봉 조건</summary><p id="rules"></p></details>
   <div id="list"></div>
@@ -104,43 +113,133 @@ function renderTabs() {
   document.getElementById("sort").value = st.sort;
 }
 
-function chart(c) {
-  const W = 340, H = 150, VH = 34, pad = 2, n = c.c.length;
-  const vals = [...c.h, ...c.l, ...c.u.filter(v => v != null), ...c.lo.filter(v => v != null)];
+// ───── 차트: 기간 버튼, 두 손가락 확대·축소, 좌우 드래그 이동, 전체화면 ─────
+const VIEW = {};
+const PERIODS = [["1M", 22], ["3M", 66], ["6M", 130], ["1Y", 250]];
+function view(code) {
+  const c = BYCODE[code].chart, L = c.c.length;
+  let v = VIEW[code] || (VIEW[code] = { n: Math.min(66, L), end: L });
+  v.n = Math.max(12, Math.min(L, Math.round(v.n)));
+  v.end = Math.max(v.n, Math.min(L, Math.round(v.end)));
+  return v;
+}
+function chartSVG(code, big, hover) {
+  const c = BYCODE[code].chart, v = view(code), s0 = v.end - v.n, n = v.n;
+  const W = 360, PW = 318, H = big ? 250 : 160, VH = big ? 60 : 34, pad = 4;
+  const sl = a => a ? a.slice(s0, v.end) : [];
+  const o = sl(c.o), h = sl(c.h), l = sl(c.l), cl = sl(c.c), vol = sl(c.v), u = sl(c.u), lo = sl(c.lo),
+    m5 = sl(c.m5), m20 = sl(c.m20), m60 = sl(c.m60), m120 = sl(c.m120), dt = sl(c.dt);
+  const vals = [...h, ...l, ...u, ...lo].filter(x => x != null);
   const mx = Math.max(...vals), mn = Math.min(...vals);
-  const y = v => pad + (mx - v) / (mx - mn || 1) * (H - pad * 2);
-  const bw = W / n, x = i => i * bw + bw / 2;
+  const y = val => pad + (mx - val) / (mx - mn || 1) * (H - pad * 2);
+  const bw = PW / n, x = i => i * bw + bw / 2;
   const line = (arr, col, w, dash) => {
     let d = "", on = false;
-    arr.forEach((v, i) => { if (v == null) { on = false; return; } d += (on ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1); on = true; });
-    return `<path d="${d}" fill="none" stroke="${col}" stroke-width="${w}" ${dash ? 'stroke-dasharray="3 2"' : ""}/>`;
+    arr.forEach((val, i) => { if (val == null) { on = false; return; } d += (on ? "L" : "M") + x(i).toFixed(1) + " " + y(val).toFixed(1); on = true; });
+    return d ? `<path d="${d}" fill="none" stroke="${col}" stroke-width="${w}" ${dash ? 'stroke-dasharray="3 2"' : ""}/>` : "";
   };
-  // BB 영역
-  let area = "";
-  const idx = c.u.map((v, i) => v != null && c.lo[i] != null ? i : -1).filter(i => i >= 0);
-  if (idx.length) {
-    area = "M" + idx.map(i => x(i).toFixed(1) + " " + y(c.u[i]).toFixed(1)).join("L") +
-      "L" + idx.slice().reverse().map(i => x(i).toFixed(1) + " " + y(c.lo[i]).toFixed(1)).join("L") + "Z";
-  }
-  const vmax = Math.max(...c.v) || 1;
+  const idx = u.map((val, i) => val != null && lo[i] != null ? i : -1).filter(i => i >= 0);
+  const area = idx.length ? "M" + idx.map(i => x(i).toFixed(1) + " " + y(u[i]).toFixed(1)).join("L") + "L" +
+    idx.slice().reverse().map(i => x(i).toFixed(1) + " " + y(lo[i]).toFixed(1)).join("L") + "Z" : "";
+  const vmax = Math.max(...vol) || 1, bo = c.bo - s0;
   let candles = "", vols = "";
   for (let i = 0; i < n; i++) {
-    const up = c.c[i] >= c.o[i], col = up ? "var(--up)" : "var(--dn)";
-    const t = y(Math.max(c.o[i], c.c[i])), b = y(Math.min(c.o[i], c.c[i]));
-    candles += `<line x1="${x(i)}" x2="${x(i)}" y1="${y(c.h[i])}" y2="${y(c.l[i])}" stroke="${col}" stroke-width="1"/>` +
-      `<rect x="${x(i) - bw * .36}" y="${t}" width="${bw * .72}" height="${Math.max(1, b - t)}" fill="${col}"/>`;
-    const vh = c.v[i] / vmax * (VH - 2);
-    vols += `<rect x="${x(i) - bw * .36}" y="${H + 6 + VH - vh}" width="${bw * .72}" height="${vh}" fill="${col}" opacity="${i === c.bo ? 1 : .45}"/>`;
+    const col = cl[i] >= o[i] ? "var(--up)" : "var(--dn)";
+    const t = y(Math.max(o[i], cl[i])), b = y(Math.min(o[i], cl[i])), cw = Math.max(1, bw * .72);
+    candles += `<line x1="${x(i)}" x2="${x(i)}" y1="${y(h[i])}" y2="${y(l[i])}" stroke="${col}" stroke-width="${n > 150 ? .6 : 1}"/>` +
+      `<rect x="${x(i) - cw / 2}" y="${t}" width="${cw}" height="${Math.max(.8, b - t)}" fill="${col}"/>`;
+    const vh = vol[i] / vmax * (VH - 2);
+    vols += `<rect x="${x(i) - cw / 2}" y="${H + 6 + VH - vh}" width="${cw}" height="${vh}" fill="${col}" opacity="${i === bo ? 1 : .45}"/>`;
   }
-  const bx = x(c.bo);
-  return `<svg viewBox="0 0 ${W} ${H + VH + 8}" role="img" aria-label="최근 ${n}일 일봉 차트">
-    <rect x="${c.bo < 0 ? -99 : bx - bw / 2}" y="0" width="${bw}" height="${H + VH + 8}" fill="var(--up)" opacity=".08"/>
+  const ticks = [mx, (mx + mn) / 2, mn].map(p => `<text x="${PW + 4}" y="${y(p) + 4}" font-size="10" fill="var(--sub)">${fmt(p)}</text>`).join("");
+  const lab = i => dt[i] ? `${dt[i].slice(2, 4)}.${dt[i].slice(4)}` : "";
+  const dl = [0, Math.floor(n / 2), n - 1].map((i, k) => `<text x="${k === 0 ? 0 : k === 1 ? x(i) - 14 : PW - 30}" y="${H + VH + 20}" font-size="10" fill="var(--sub)">${lab(i)}</text>`).join("");
+  let hov = "";
+  if (hover != null && hover >= 0 && hover < n) {
+    hov = `<line x1="${x(hover)}" x2="${x(hover)}" y1="0" y2="${H + VH + 6}" stroke="var(--ink)" stroke-width=".6" opacity=".6"/>`;
+  }
+  return `<svg viewBox="0 0 ${W} ${H + VH + 24}" role="img" aria-label="일봉 차트 ${n}일">
+    ${bo >= 0 && bo < n ? `<rect x="${x(bo) - bw / 2}" y="0" width="${bw}" height="${H + VH + 8}" fill="var(--up)" opacity=".08"/>` : ""}
     <path d="${area}" fill="var(--sub)" opacity=".08"/>
-    ${line(c.u, "#e5484d", 1, true)}${line(c.lo, "#1a9b5c", 1, true)}
-    ${line(c.m20, "#f59e0b", 1.3)}${line(c.m5, "var(--ink)", 1)}
-    ${candles}${vols}
+    ${line(u, "#e5484d", 1, true)}${line(lo, "#1a9b5c", 1, true)}
+    ${line(m120, "#8b5cf6", 1.1)}${line(m60, "#14b8a6", 1.1)}${line(m20, "#f59e0b", 1.2)}${line(m5, "var(--ink)", 1)}
+    ${candles}${vols}${ticks}${dl}${hov}
   </svg>`;
 }
+function chartBlock(code, big) {
+  const v = view(code);
+  return `<div class="cw ${big ? "big" : ""}" data-c="${code}">${chartSVG(code, big)}</div>
+    <div class="pc">${PERIODS.map(([t, k]) => `<button class="chip ${Math.abs(v.n - Math.min(k, BYCODE[code].chart.c.length)) < 1 ? "on" : ""}" data-p="${k}" data-c="${code}">${t}</button>`).join("")}
+    ${big ? "" : `<button class="chip" data-full="${code}">⤢ 크게</button>`}</div>
+    ${big ? `<div class="info" id="info"></div>` : ""}`;
+}
+function redraw(code, light) {
+  if (light) { document.querySelectorAll(`.cw[data-c="${code}"]`).forEach(el => el.innerHTML = chartSVG(code, el.classList.contains("big"))); return; }
+  document.querySelectorAll(`.cwrap[data-c="${code}"]`).forEach(el => el.innerHTML = chartBlock(code, el.dataset.big === "1"));
+}
+function infoAt(code, i) {
+  const c = BYCODE[code].chart, v = view(code), k = v.end - v.n + i, el = document.getElementById("info");
+  if (!el || k < 0 || k >= c.c.length) return;
+  const d = c.dt[k], pc = k > 0 ? (c.c[k] / c.c[k - 1] - 1) * 100 : null;
+  el.innerHTML = `20${d.slice(0, 2)}.${d.slice(2, 4)}.${d.slice(4)} · 시 ${fmt(c.o[k])} 고 ${fmt(c.h[k])} 저 ${fmt(c.l[k])} 종 <b class="${cls(pc)}">${fmt(c.c[k])}</b> <span class="${cls(pc)}">${pc == null ? "" : sg(pc, 2)}</span> · 거래량 ${fmt(c.v[k])}`;
+  const cw = document.querySelector(".cw.big"); if (cw) cw.innerHTML = chartSVG(code, true, i);
+}
+function openFull(code) {
+  const x = BYCODE[code], m = document.getElementById("modal");
+  m.innerHTML = `<div class="mhead"><div><b>${x.name}</b> <span class="k">${x.code}</span></div><button class="btn" id="mclose">닫기</button></div>
+    <div class="cwrap" data-c="${code}" data-big="1">${chartBlock(code, true)}</div>
+    <div class="legend">두 손가락으로 벌리거나 오므려 기간 조절 · 좌우로 끌어서 이동 · 누르고 있으면 그날 시세</div>`;
+  m.style.display = "block"; document.body.style.overflow = "hidden";
+}
+function closeFull() { const m = document.getElementById("modal"); m.style.display = "none"; m.innerHTML = ""; document.body.style.overflow = ""; }
+
+// 터치·마우스 제스처
+(() => {
+  const P = new Map(); let g = null, raf = 0;
+  const rect = el => el.getBoundingClientRect();
+  document.addEventListener("pointerdown", e => {
+    const cw = e.target.closest(".cw"); if (!cw) return;
+    P.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const code = cw.dataset.c, v = view(code);
+    g = { cw, code, n0: v.n, e0: v.end, x0: e.clientX, y0: e.clientY, moved: false, big: cw.classList.contains("big"),
+      d0: P.size === 2 ? Math.abs([...P.values()][0].x - [...P.values()][1].x) : 0 };
+    if (g.big) { try { cw.setPointerCapture(e.pointerId); } catch (er) {} hoverAt(e); }
+  });
+  function hoverAt(e) {
+    if (!g || !g.big || P.size > 1) return;
+    const r = rect(g.cw), v = view(g.code), px = (e.clientX - r.left) / r.width * 360;
+    if (px <= 318) infoAt(g.code, Math.floor(px / (318 / v.n)));
+  }
+  document.addEventListener("pointermove", e => {
+    if (!g || !P.has(e.pointerId)) return;
+    P.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const v = view(g.code), r = rect(g.cw);
+    if (P.size >= 2) {
+      const [a, b] = [...P.values()], d = Math.abs(a.x - b.x);
+      if (!g.d0) { g.d0 = d; g.n0 = v.n; g.e0 = v.end; }
+      if (d > 10) { v.n = g.n0 * g.d0 / d; v.end = g.e0; g.moved = true; }
+    } else {
+      const dx = e.clientX - g.x0, dy = e.clientY - g.y0;
+      if (!g.moved && Math.abs(dx) < 8) { if (g.big) hoverAt(e); return; }
+      if (!g.moved && Math.abs(dy) > Math.abs(dx) && !g.big) { P.delete(e.pointerId); g = null; return; } // 세로 스크롤
+      if (g.big && !g.moved && e.pointerType !== "mouse" && Math.abs(dx) < 8) return;
+      g.moved = true;
+      v.end = g.e0 - dx / (r.width * 318 / 360) * g.n0;
+    }
+    cancelAnimationFrame(raf); const code = g.code;
+    raf = requestAnimationFrame(() => redraw(code, true));
+  });
+  const end = e => {
+    if (!P.has(e.pointerId)) return;
+    P.delete(e.pointerId);
+    if (g && P.size === 0) {
+      if (!g.moved && !g.big) openFull(g.code);
+      else if (g.moved) { const code = g.code; cancelAnimationFrame(raf); redraw(code); }
+      g = null;
+    } else if (g && P.size === 1) { const p = [...P.values()][0], v = view(g.code); Object.assign(g, { x0: p.x, y0: p.y, n0: v.n, e0: v.end, d0: 0 }); }
+  };
+  document.addEventListener("pointerup", end); document.addEventListener("pointercancel", end);
+})();
 
 function card(x, watchMode) {
   const w = WATCH[x.code];
@@ -164,8 +263,8 @@ function card(x, watchMode) {
       <div><div class="k">등록일</div><div class="v">${w.d.slice(5)}</div></div>
       <div><div class="k">등록가</div><div class="v">${fmt(w.p)}</div></div>
       <div><div class="k">등록 후</div><div class="v ${cls(r)}">${sg(r)}</div></div></div>`; })() : ""}
-    ${chart(x.chart)}
-    <div class="legend"><span><i style="background:var(--ink)"></i>5일</span><span><i style="background:#f59e0b"></i>20일</span><span><i style="background:#e5484d"></i>BB상단</span><span><i style="background:#1a9b5c"></i>BB하단</span><span>음영 = 양봉일</span></div>
+    <div class="cwrap" data-c="${x.code}">${chartBlock(x.code, false)}</div>
+    <div class="legend"><span><i style="background:var(--ink)"></i>5일</span><span><i style="background:#f59e0b"></i>20일</span><span><i style="background:#14b8a6"></i>60일</span><span><i style="background:#8b5cf6"></i>120일</span><span><i style="background:#e5484d"></i>BB상단</span><span><i style="background:#1a9b5c"></i>BB하단</span><span>음영 = 양봉일</span></div>
     <div class="grid" style="margin-top:10px">
       <div><div class="k">양봉 거래대금</div><div class="v">${amtTxt(x.bo_amt)}${x.amt_est ? '<span class="k"> 추정</span>' : ""}</div></div>
       <div><div class="k">양봉 상승률</div><div class="v up">${sg(rise)}</div></div>
@@ -205,6 +304,10 @@ function renderList() {
 
 function render() { renderTabs(); renderList(); }
 document.addEventListener("click", e => {
+  if (e.target.id === "mclose") { closeFull(); return; }
+  const pb = e.target.closest("[data-p]");
+  if (pb) { const v = view(pb.dataset.c); v.n = +pb.dataset.p; v.end = BYCODE[pb.dataset.c].chart.c.length; redraw(pb.dataset.c); return; }
+  const fb = e.target.closest("[data-full]"); if (fb) { openFull(fb.dataset.full); return; }
   if (e.target.id === "wcopy") { const a = document.getElementById("wio"); a.select(); try { navigator.clipboard.writeText(a.value); } catch (er) { document.execCommand("copy"); } e.target.textContent = "복사됨"; return; }
   if (e.target.id === "wload") { try { const v = JSON.parse(document.getElementById("wio").value); Object.assign(WATCH, v); saveWatch(); render(); } catch (er) { e.target.textContent = "형식이 맞지 않아요"; } return; }
   const sw = e.target.closest("[data-w]");
