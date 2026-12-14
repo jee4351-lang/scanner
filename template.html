@@ -170,7 +170,8 @@ function chartBlock(code, big) {
   const v = view(code);
   return `<div class="cw ${big ? "big" : ""}" data-c="${code}">${chartSVG(code, big)}</div>
     <div class="pc">${PERIODS.map(([t, k]) => `<button class="chip ${Math.abs(v.n - Math.min(k, BYCODE[code].chart.c.length)) < 1 ? "on" : ""}" data-p="${k}" data-c="${code}">${t}</button>`).join("")}
-    ${big ? "" : `<button class="chip" data-full="${code}">⤢ 크게</button>`}</div>
+    ${big ? "" : `<button class="chip" data-full="${code}">⤢ 크게</button>`}
+    <a class="chip" href="${tvUrl(code)}" target="_blank" rel="noopener" style="text-decoration:none">TV</a></div>
     ${big ? `<div class="info" id="info"></div>` : ""}`;
 }
 function redraw(code, light) {
@@ -186,7 +187,7 @@ function infoAt(code, i) {
 }
 function openFull(code) {
   const x = BYCODE[code], m = document.getElementById("modal");
-  m.innerHTML = `<div class="mhead"><div><b>${x.name}</b> <span class="k">${x.code}</span></div><button class="btn" id="mclose">닫기</button></div>
+  m.innerHTML = `<div class="mhead"><div><b>${x.name}</b> <span class="k">${x.code}</span></div><div><a class="btn" href="${tvUrl(code)}" target="_blank" rel="noopener" style="text-decoration:none;display:inline-block">트레이딩뷰</a><button class="btn" id="mclose">닫기</button></div></div>
     <div class="cwrap" data-c="${code}" data-big="1">${chartBlock(code, true)}</div>
     <div class="legend">두 손가락으로 벌리거나 오므려 기간 조절 · 좌우로 끌어서 이동 · 누르고 있으면 그날 시세</div>`;
   m.style.display = "block"; document.body.style.overflow = "hidden";
@@ -240,6 +241,12 @@ function closeFull() { const m = document.getElementById("modal"); m.style.displ
   document.addEventListener("pointerup", end); document.addEventListener("pointercancel", end);
 })();
 
+const tvUrl = code => `https://www.tradingview.com/chart/?symbol=KRX%3A${code}`;
+function tvFile(codes) {
+  const blob = new Blob([codes.map(c => "KRX:" + c).join(",")], { type: "text/plain" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+  a.download = `관심종목_${DATA.base_date}.txt`; document.body.appendChild(a); a.click(); a.remove();
+}
 function card(x, watchMode) {
   const w = WATCH[x.code];
   const rise = Math.max(x.bo_rise_prev ?? -99, x.bo_rise_open ?? -99);
@@ -286,6 +293,7 @@ function renderWatch() {
       <span class="tag">등록 ${WATCH[c].d} · ${fmt(WATCH[c].p)}원</span></div></div>`).join("");
   document.getElementById("list").innerHTML = (cards ||
     `<div class="empty">관심종목이 없어요.<br>다른 탭의 카드에서 ☆를 눌러 등록하세요.</div>`) +
+    (codes.length ? `<button class="btn" id="tvexp" style="margin:0 0 12px">트레이딩뷰 관심목록 파일 받기</button>` : "") +
     `<details><summary>관심목록 백업·옮기기</summary>
       <p>관심목록은 이 휴대폰 브라우저에만 저장돼요. 아래 내용을 복사해 두면 다른 기기나 브라우저에서 붙여넣어 불러올 수 있어요.</p>
       <textarea id="wio">${JSON.stringify(WATCH)}</textarea>
@@ -303,6 +311,7 @@ function renderList() {
 
 function render() { renderTabs(); renderList(); }
 document.addEventListener("click", e => {
+  if (e.target.id === "tvexp") { tvFile(Object.keys(WATCH)); return; }
   if (e.target.id === "mclose") { closeFull(); return; }
   const pb = e.target.closest("[data-p]");
   if (pb) { const v = view(pb.dataset.c); v.n = +pb.dataset.p; v.end = BYCODE[pb.dataset.c].chart.c.length; redraw(pb.dataset.c); return; }
