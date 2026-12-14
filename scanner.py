@@ -4,7 +4,7 @@
   1) 거래대금 >= MIN_AMOUNT_SCAN  (페이지에서 2000억/1000억/500억/200억 필터)
   2) 전일 종가 대비 또는 시가 대비 +20% 이상 상승
   3) 종가 > 볼린저밴드 상단 (20, 2)
-  4) 5일 이평 > 20일 이평
+  4) 5일 이평 > 20일 이평  (페이지에서 켜고 끌 수 있음)
 - 출현일(D0) ~ 5일차(D+5)까지 분류해서 docs/index.html 생성
 """
 import json
@@ -109,12 +109,19 @@ def add_indicators(d):
     return d
 
 
-def is_breakout(r):
+DIAG = {"amt_rise": 0, "bb": 0, "ma": 0}
+
+
+def check(r):
+    """0: 미달, 1: 거래대금+상승률 통과, 2: +BB 상단 돌파, 3: +5일>20일"""
     if pd.isna(r["BBU"]) or pd.isna(r["Prev"]) or pd.isna(r["MA20"]):
-        return False
+        return 0
     rise = max(r["Close"] / r["Prev"] - 1, r["Close"] / r["Open"] - 1 if r["Open"] > 0 else 0)
-    return (r["Amt"] >= MIN_AMOUNT_SCAN and rise >= MIN_RISE
-            and r["Close"] > r["BBU"] and r["MA5"] > r["MA20"])
+    if not (r["Amt"] >= MIN_AMOUNT_SCAN and rise >= MIN_RISE):
+        return 0
+    if not r["Close"] > r["BBU"]:
+        return 1
+    return 3 if r["MA5"] > r["MA20"] else 2
 
 
 def r0(x, n=2):
@@ -126,17 +133,22 @@ def analyze(code, name, market, d):
         return None
     d = add_indicators(d)
     n = len(d)
-    hit = None
+    hit, best = None, 0
     for k in range(0, MAX_DAYS_AFTER + 1):   # 가장 최근 장대양봉 우선
         i = n - 1 - k
         if i < 21:
             break
-        if is_breakout(d.iloc[i]):
-            hit = (k, i)
-            break
+        lv = check(d.iloc[i])
+        best = max(best, lv)
+        if lv >= 2 and hit is None:
+            hit = (k, i, lv)
+    # 진단 집계 (종목 단위)
+    if best >= 1: DIAG["amt_rise"] += 1
+    if best >= 2: DIAG["bb"] += 1
+    if best >= 3: DIAG["ma"] += 1
     if not hit:
         return None
-    k, i = hit
+    k, i, lv = hit
     b = d.iloc[i]
     cur = d.iloc[-1]
     after = d.iloc[i:]
@@ -172,6 +184,7 @@ def analyze(code, name, market, d):
         "hold_mid": bool(cur["Close"] >= body_mid), "body_mid": r0(body_mid, 0),
         "above_ma20": bool(cur["Close"] >= cur["MA20"]),
         "ma5_gt_20": bool(cur["MA5"] > cur["MA20"]),
+        "ma_ok_bo": lv == 3,
         "pctb": r0(pctb, 2) if pctb is not None else None,
         "vol_ratio": r0(cur["Volume"] / b["Volume"] * 100, 0) if k > 0 else None,
         "chart": chart,
@@ -211,6 +224,7 @@ def build_html(results, base_date, out="docs/index.html"):
         "base_date": base_date,
         "default_amt": int(DEFAULT_AMOUNT / 1e8),
         "rules": {"rise": int(MIN_RISE * 100), "bb": f"{BB_N},{BB_K:g}"},
+        "diag": {k: v for k, v in DIAG.items()},
         "items": results,
     }
     html = tpl.replace("/*__DATA__*/null", json.dumps(payload, ensure_ascii=False))
@@ -218,6 +232,7 @@ def build_html(results, base_date, out="docs/index.html"):
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         f.write(html)
+    log(f"진단(200억 기준, 종목 수): 거래대금+상승률 {DIAG['amt_rise']} → BB돌파 {DIAG['bb']} → 5>20 {DIAG['ma']}")
     log(f"저장: {out} ({len(results)}종목)")
 
 

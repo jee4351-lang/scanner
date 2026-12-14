@@ -61,9 +61,9 @@ details p{margin:6px 0;line-height:1.55}
 const DATA = /*__DATA__*/null;
 const AMTS = [2000, 1000, 500, 200];
 const DAYS = ["출현일", "1일차", "2일차", "3일차", "4일차", "5일차"];
-const st = { day: 0, amt: DATA.default_amt, sort: "amt" };
+const st = { day: 0, amt: DATA.default_amt, sort: "amt", ma: true };
 try { const s = JSON.parse(localStorage.getItem("bo_scan") || "{}"); Object.assign(st, s); } catch (e) {}
-const save = () => { try { localStorage.setItem("bo_scan", JSON.stringify({ amt: st.amt, sort: st.sort })); } catch (e) {} };
+const save = () => { try { localStorage.setItem("bo_scan", JSON.stringify({ amt: st.amt, sort: st.sort, ma: st.ma })); } catch (e) {} };
 
 const fmt = n => n == null ? "-" : Math.round(n).toLocaleString("ko-KR");
 const sg = (n, d = 1) => n == null ? "-" : (n > 0 ? "+" : "") + n.toFixed(d) + "%";
@@ -73,10 +73,11 @@ const amtTxt = a => a >= 10000 ? (a / 10000).toFixed(2) + "조" : fmt(a) + "억"
 document.getElementById("meta").textContent =
   `기준일 ${DATA.base_date} · 갱신 ${DATA.generated} KST`;
 document.getElementById("rules").innerHTML =
-  `출현일 기준으로 ① 거래대금 ≥ 선택한 기준 ② 전일 종가 또는 시가 대비 +${DATA.rules.rise}% 이상 ③ 종가 &gt; 볼린저밴드(${DATA.rules.bb}) 상단 ④ 5일선 &gt; 20일선.<br>` +
+  `출현일 기준으로 ① 거래대금 ≥ 선택한 기준 ② 전일 종가 또는 시가 대비 +${DATA.rules.rise}% 이상 ③ 종가 &gt; 볼린저밴드(${DATA.rules.bb}) 상단 ④ 5일선 &gt; 20일선 (위 '5&gt;20' 버튼으로 켜고 끌 수 있어요).<br>` +
+  (DATA.diag ? `이번 스캔(거래대금 200억 기준) 통과 종목 수: 거래대금·상승률 ${DATA.diag.amt_rise}개 → BB 돌파 ${DATA.diag.bb}개 → 5&gt;20 ${DATA.diag.ma}개.<br>` : "") +
   `한 종목에 장대양봉이 여러 번 나왔으면 가장 최근 것을 기준으로 분류해요. 거래대금 옆 '추정'은 데이터에 거래대금이 없어 (고+저+종)/3×거래량으로 계산한 값이에요.`;
 
-function pool() { return DATA.items.filter(x => x.bo_amt >= st.amt); }
+function pool() { return DATA.items.filter(x => x.bo_amt >= st.amt && (!st.ma || x.ma_ok_bo)); }
 
 function renderTabs() {
   const p = pool();
@@ -84,6 +85,7 @@ function renderTabs() {
     `<button class="tab ${st.day === i ? "on" : ""}" data-d="${i}">${t}<span class="n">${p.filter(x => x.day === i).length}</span></button>`).join("");
   document.getElementById("bar").innerHTML =
     AMTS.map(a => `<button class="chip ${st.amt === a ? "on" : ""}" data-a="${a}">≥${a >= 1000 ? a / 1000 + "천" : a}억</button>`).join("") +
+    `<button class="chip ${st.ma ? "on" : ""}" data-m="1">5&gt;20 ${st.ma ? "켬" : "끔"}</button>` +
     `<select id="sort">
       <option value="amt">거래대금순</option><option value="rise">상승률순</option>
       <option value="vsbo">양봉 종가 대비순</option><option value="retr">되돌림 적은순</option>
@@ -168,7 +170,8 @@ function renderList() {
 
 function render() { renderTabs(); renderList(); }
 document.addEventListener("click", e => {
-  const t = e.target.closest("[data-d],[data-a]"); if (!t) return;
+  const t = e.target.closest("[data-d],[data-a],[data-m]"); if (!t) return;
+  if (t.dataset.m != null) { st.ma = !st.ma; save(); }
   if (t.dataset.d != null) st.day = +t.dataset.d;
   if (t.dataset.a != null) { st.amt = +t.dataset.a; save(); }
   render(); window.scrollTo({ top: 0 });
