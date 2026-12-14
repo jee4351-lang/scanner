@@ -22,7 +22,7 @@ DEFAULT_AMOUNT = 2000e8      # 페이지 기본 필터(원)
 MIN_RISE = 0.20              # 전일 또는 시가 대비 상승률
 BB_N, BB_K = 20, 2.0
 MAX_DAYS_AFTER = 5           # D+5 까지
-TRACK_DAYS = 40              # 5일차 이후에도 관심 추적용으로 데이터를 유지하는 거래일 수
+TRACK_DAYS = 40              # 최근 몇 거래일 안의 장대양봉까지 찾을지 (6~15일 탭, 20일선 근접 탭, 관심 추적)
 TRACK_BARS = 100             # 추적 종목(5일차 이후) 차트 봉 수 (약 5개월, 페이지 용량 절약)
 LOOKBACK_DAYS = 420          # 받아올 달력일 수 (약 1년 + 이평 계산분)
 CHART_BARS = 250             # 카드 차트 데이터 봉 수 (약 1년, 화면에서 확대·축소)
@@ -140,7 +140,7 @@ def analyze(code, name, market, d, tracked_date=None):
     d = add_indicators(d)
     n = len(d)
     hit, best = None, 0
-    for k in range(0, MAX_DAYS_AFTER + 1):   # 가장 최근 장대양봉 우선
+    for k in range(0, TRACK_DAYS + 1):   # 가장 최근 장대양봉 우선
         i = n - 1 - k
         if i < 21:
             break
@@ -199,6 +199,8 @@ def analyze(code, name, market, d, tracked_date=None):
         "hold_mid": bool(cur["Close"] >= body_mid), "body_mid": r0(body_mid, 0),
         "above_ma20": bool(cur["Close"] >= cur["MA20"]),
         "ma5_gt_20": bool(cur["MA5"] > cur["MA20"]),
+        "ma20_gap": r0((cur["Close"] / cur["MA20"] - 1) * 100, 1),
+        "ma20_low_gap": r0((cur["Low"] / cur["MA20"] - 1) * 100, 1),
         "ma_ok_bo": lv == 3,
         "pctb": r0(pctb, 2) if pctb is not None else None,
         "vol_ratio": r0(cur["Volume"] / b["Volume"] * 100, 0) if k > 0 else None,

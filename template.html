@@ -75,13 +75,18 @@ details p{margin:6px 0;line-height:1.55}
 const DATA = /*__DATA__*/null;
 const AMTS = [2000, 1000, 500, 200];
 const DAYS = ["출현일", "1일차", "2일차", "3일차", "4일차", "5일차"];
-const st = { day: 0, amt: DATA.default_amt, sort: "amt", ma: true };
+const st = { day: 0, amt: DATA.default_amt, sort: "amt", ma: true, near: 5 };
+const NEARS = [3, 5, 8];
+// 탭: -1 관심, -2 20일선 근접, 0~5 일차, 6 = 6~15일
+const inTab = (x, d) => d === -2 ? x.day >= 1 && x.ma20_gap != null && Math.abs(x.ma20_gap) <= st.near
+  : d === 6 ? x.day >= 6 && x.day <= 15 : x.day === d;
+const TABNAME = d => d === -2 ? "20일선 근접" : d === 6 ? "6~15일" : DAYS[d];
 try { const s = JSON.parse(localStorage.getItem("bo_scan") || "{}"); Object.assign(st, s); } catch (e) {}
 let WATCH = {};
 try { WATCH = JSON.parse(localStorage.getItem("bo_watch") || "{}"); } catch (e) {}
 const saveWatch = () => { try { localStorage.setItem("bo_watch", JSON.stringify(WATCH)); } catch (e) {} };
 const BYCODE = Object.fromEntries(DATA.items.map(x => [x.code, x]));
-const save = () => { try { localStorage.setItem("bo_scan", JSON.stringify({ amt: st.amt, sort: st.sort, ma: st.ma })); } catch (e) {} };
+const save = () => { try { localStorage.setItem("bo_scan", JSON.stringify({ amt: st.amt, sort: st.sort, ma: st.ma, near: st.near })); } catch (e) {} };
 
 const fmt = n => n == null ? "-" : Math.round(n).toLocaleString("ko-KR");
 const sg = (n, d = 1) => n == null ? "-" : (n > 0 ? "+" : "") + n.toFixed(d) + "%";
@@ -92,23 +97,24 @@ document.getElementById("meta").textContent =
   `기준일 ${DATA.base_date} · 갱신 ${DATA.generated} KST`;
 document.getElementById("rules").innerHTML =
   `출현일 기준으로 ① 거래대금 ≥ 선택한 기준 ② 전일 종가 또는 시가 대비 +${DATA.rules.rise}% 이상 ③ 종가 &gt; 볼린저밴드(${DATA.rules.bb}) 상단 ④ 5일선 &gt; 20일선 (위 '5&gt;20' 버튼으로 켜고 끌 수 있어요).<br>` +
-  (DATA.diag ? `이번 스캔(거래대금 200억 기준) 통과 종목 수: 거래대금·상승률 ${DATA.diag.amt_rise}개 → BB 돌파 ${DATA.diag.bb}개 → 5&gt;20 ${DATA.diag.ma}개.<br>` : "") +
+  (DATA.diag ? `최근 ${DATA.track_days}거래일 안 장대양봉 기준(거래대금 200억 이상) 통과 종목 수: 거래대금·상승률 ${DATA.diag.amt_rise}개 → BB 돌파 ${DATA.diag.bb}개 → 5&gt;20 ${DATA.diag.ma}개.<br>` : "") +
   `한 종목에 장대양봉이 여러 번 나왔으면 가장 최근 것을 기준으로 분류해요. 거래대금 옆 '추정'은 데이터에 거래대금이 없어 (고+저+종)/3×거래량으로 계산한 값이에요.`;
 
-function pool() { return DATA.items.filter(x => x.day <= 5 && x.bo_amt >= st.amt && (!st.ma || x.ma_ok_bo)); }
+function pool() { return DATA.items.filter(x => x.bo_amt >= st.amt && (!st.ma || x.ma_ok_bo)); }
 
 function renderTabs() {
   const p = pool();
   document.getElementById("tabs").innerHTML =
     `<button class="tab ${st.day === -1 ? "on" : ""}" data-d="-1">★ 관심<span class="n">${Object.keys(WATCH).length}</span></button>` +
-    DAYS.map((t, i) =>
-    `<button class="tab ${st.day === i ? "on" : ""}" data-d="${i}">${t}<span class="n">${p.filter(x => x.day === i).length}</span></button>`).join("");
+    [-2, 0, 1, 2, 3, 4, 5, 6].map(i =>
+    `<button class="tab ${st.day === i ? "on" : ""}" data-d="${i}">${TABNAME(i)}<span class="n">${p.filter(x => inTab(x, i)).length}</span></button>`).join("");
   document.getElementById("bar").innerHTML =
     AMTS.map(a => `<button class="chip ${st.amt === a ? "on" : ""}" data-a="${a}">≥${a >= 1000 ? a / 1000 + "천" : a}억</button>`).join("") +
     `<button class="chip ${st.ma ? "on" : ""}" data-m="1">5&gt;20 ${st.ma ? "켬" : "끔"}</button>` +
+    (st.day === -2 ? NEARS.map(n => `<button class="chip ${st.near === n ? "on" : ""}" data-n="${n}">±${n}%</button>`).join("") : "") +
     `<select id="sort">
       <option value="amt">거래대금순</option><option value="rise">상승률순</option>
-      <option value="vsbo">양봉 종가 대비순</option><option value="retr">되돌림 적은순</option>
+      <option value="vsbo">양봉 종가 대비순</option><option value="retr">되돌림 적은순</option><option value="gap">20일선 가까운순</option>
     </select>`;
   document.getElementById("sort").value = st.sort;
 }
@@ -257,6 +263,8 @@ function card(x, watchMode) {
     tags.push(x.ma5_gt_20 ? `<span class="tag g">5 &gt; 20 유지</span>` : `<span class="tag r">5 &lt; 20</span>`);
     if (x.vol_ratio != null) tags.push(`<span class="tag ${x.vol_ratio <= 50 ? "g" : ""}">거래량 양봉일의 ${x.vol_ratio}%</span>`);
   }
+  if (x.ma20_gap != null) tags.push(`<span class="tag ${Math.abs(x.ma20_gap) <= st.near ? "g" : ""}">20일선 대비 ${sg(x.ma20_gap)}</span>`);
+  if (!x.ma_ok_bo) tags.unshift(`<span class="tag r">양봉일 5&lt;20</span>`);
   if (x.pctb != null) tags.push(`<span class="tag">%B ${x.pctb}</span>`);
   return `<div class="card">
     <div class="top">
@@ -303,10 +311,13 @@ function renderWatch() {
 
 function renderList() {
   if (st.day === -1) return renderWatch();
-  const key = { amt: x => -x.bo_amt, rise: x => -Math.max(x.bo_rise_prev, x.bo_rise_open), vsbo: x => -(x.vs_bo ?? 0), retr: x => x.retrace ?? 999 }[st.sort];
-  const arr = pool().filter(x => x.day === st.day).sort((a, b) => key(a) - key(b));
-  document.getElementById("list").innerHTML = arr.length ? arr.map(card).join("") :
-    `<div class="empty">${DAYS[st.day]}에 해당하는 종목이 없어요.<br>거래대금 기준을 낮춰 보세요.</div>`;
+  const key = { amt: x => -x.bo_amt, rise: x => -Math.max(x.bo_rise_prev, x.bo_rise_open), vsbo: x => -(x.vs_bo ?? 0),
+    retr: x => x.retrace ?? 999, gap: x => Math.abs(x.ma20_gap ?? 999) }[st.sort];
+  const arr = pool().filter(x => inTab(x, st.day)).sort((a, b) => key(a) - key(b) || a.day - b.day);
+  const head = st.day === -2 ? `<div class="legend" style="margin:0 2px 10px">장대양봉 후 1~${DATA.track_days}일 지난 종목 중 종가가 20일선 ±${st.near}% 안에 있는 종목이에요.</div>`
+    : st.day === 6 ? `<div class="legend" style="margin:0 2px 10px">장대양봉 후 6~15일 지난 종목이에요. 카드의 (D+n)이 경과일이에요.</div>` : "";
+  document.getElementById("list").innerHTML = head + (arr.length ? arr.map(x => card(x)).join("") :
+    `<div class="empty">${TABNAME(st.day)}에 해당하는 종목이 없어요.<br>거래대금 기준을 낮추거나 5&gt;20을 꺼 보세요.</div>`);
 }
 
 function render() { renderTabs(); renderList(); }
@@ -325,9 +336,10 @@ document.addEventListener("click", e => {
     else WATCH[c] = { d: DATA.base_date, p: x ? x.cur : 0, n: x ? x.name : c };
     saveWatch(); renderTabs(); renderList(); return;
   }
+  const nb = e.target.closest("[data-n]"); if (nb) { st.near = +nb.dataset.n; save(); render(); return; }
   const t = e.target.closest("[data-d],[data-a],[data-m]"); if (!t) return;
   if (t.dataset.m != null) { st.ma = !st.ma; save(); }
-  if (t.dataset.d != null) st.day = +t.dataset.d;
+  if (t.dataset.d != null) { st.day = +t.dataset.d; if (st.day === -2) st.sort = "gap"; else if (st.sort === "gap") st.sort = "amt"; }
   if (t.dataset.a != null) { st.amt = +t.dataset.a; save(); }
   render(); window.scrollTo({ top: 0 });
 });
