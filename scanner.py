@@ -22,6 +22,8 @@ DEFAULT_AMOUNT = 2000e8      # 페이지 기본 필터(원)
 MIN_RISE = 0.20              # 전일 또는 시가 대비 상승률
 BB_N, BB_K = 20, 2.0
 MAX_DAYS_AFTER = 5           # D+5 까지
+TRACK_DAYS = 40              # 5일차 이후에도 관심 추적용으로 데이터를 유지하는 거래일 수
+TRACK_BARS = 45              # 추적 종목 카드 차트 봉 수 (페이지 용량 절약)
 LOOKBACK_DAYS = 200          # 받아올 달력일 수
 CHART_BARS = 70              # 카드 차트에 그릴 봉 수
 WORKERS = 8
@@ -128,7 +130,7 @@ def r0(x, n=2):
     return None if x is None or (isinstance(x, float) and np.isnan(x)) else round(float(x), n)
 
 
-def analyze(code, name, market, d):
+def analyze(code, name, market, d, tracked_date=None):
     if d is None or len(d) < 30:
         return None
     d = add_indicators(d)
@@ -146,6 +148,11 @@ def analyze(code, name, market, d):
     if best >= 1: DIAG["amt_rise"] += 1
     if best >= 2: DIAG["bb"] += 1
     if best >= 3: DIAG["ma"] += 1
+    if not hit and tracked_date is not None:
+        # 이전 스캔에 잡혔던 종목: 그 양봉일 기준으로 계속 추적
+        pos = d.index.get_indexer([pd.Timestamp(tracked_date)])[0]
+        if pos >= 0 and (n - 1 - pos) <= TRACK_DAYS:
+            hit = (int(n - 1 - pos), int(pos), check(d.iloc[pos]))
     if not hit:
         return None
     k, i, lv = hit
@@ -160,8 +167,10 @@ def analyze(code, name, market, d):
     pctb = (cur["Close"] - cur["BBL"]) / (cur["BBU"] - cur["BBL"]) if cur["BBU"] > cur["BBL"] else None
     retrace = (peak - cur["Close"]) / (peak - low60) if peak > low60 else None
 
-    tail = d.iloc[-CHART_BARS:]
+    tail = d.iloc[-(CHART_BARS if k <= MAX_DAYS_AFTER else TRACK_BARS):]
     bo_pos = len(tail) - 1 - k
+    if bo_pos < 0:
+        bo_pos = -1
     chart = {
         "o": [r0(x, 0) for x in tail["Open"]], "h": [r0(x, 0) for x in tail["High"]],
         "l": [r0(x, 0) for x in tail["Low"]], "c": [r0(x, 0) for x in tail["Close"]],
@@ -191,7 +200,24 @@ def analyze(code, name, market, d):
     }
 
 
+def load_tracked(path="docs/index.html"):
+    """이전에 만든 페이지에 들어 있던 종목·양봉일을 읽어 추적 목록으로 사용"""
+    import os, re
+    if not os.path.exists(path):
+        return {}
+    try:
+        html = open(path, encoding="utf-8").read()
+        m = re.search(r"const DATA = (\{.*?\});\s*\n", html, re.S)
+        prev = json.loads(m.group(1)) if m else {}
+        return {x["code"]: x["bo_date"] for x in prev.get("items", [])}
+    except Exception as e:
+        log(f"이전 결과 읽기 실패(무시): {e}")
+        return {}
+
+
 def scan(codes_filter=None):
+    tracked = load_tracked()
+    log(f"이전 추적 종목 {len(tracked)}개")
     uni = get_universe()
     if codes_filter:
         uni = uni[uni["Code"].isin(codes_filter)]
@@ -206,7 +232,7 @@ def scan(codes_filter=None):
                 d = f.result()
                 if d is not None and len(d):
                     last_dates.append(d.index[-1])
-                res = analyze(r.Code, r.Name, getattr(r, "Market", ""), d)
+                res = analyze(r.Code, r.Name, getattr(r, "Market", ""), d, tracked.get(r.Code))
                 if res:
                     results.append(res)
             except Exception as e:
@@ -223,6 +249,7 @@ def build_html(results, base_date, out="docs/index.html"):
         "generated": dt.datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
         "base_date": base_date,
         "default_amt": int(DEFAULT_AMOUNT / 1e8),
+        "track_days": TRACK_DAYS,
         "rules": {"rise": int(MIN_RISE * 100), "bb": f"{BB_N},{BB_K:g}"},
         "diag": {k: v for k, v in DIAG.items()},
         "items": results,

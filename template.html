@@ -42,6 +42,11 @@ svg{display:block;width:100%;height:auto;margin:10px 0 8px}
 .empty{text-align:center;color:var(--sub);padding:50px 10px;font-size:14px;line-height:1.6}
 .legend{font-size:11px;color:var(--sub);display:flex;gap:10px;flex-wrap:wrap}
 .legend i{display:inline-block;width:10px;height:2px;vertical-align:middle;margin-right:3px}
+.star{border:0;background:none;font-size:22px;line-height:1;padding:0 2px;color:var(--sub);cursor:pointer}
+.star.on{color:#f5b301}
+.wbox{background:var(--bg);border-radius:10px;padding:9px 10px;margin-top:10px;display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+textarea{width:100%;height:70px;font-size:12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);padding:6px}
+.btn{font-size:12.5px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:6px 10px;margin:4px 4px 0 0}
 details{font-size:12.5px;color:var(--sub);margin:0 0 10px}
 details p{margin:6px 0;line-height:1.55}
 </style>
@@ -63,6 +68,10 @@ const AMTS = [2000, 1000, 500, 200];
 const DAYS = ["출현일", "1일차", "2일차", "3일차", "4일차", "5일차"];
 const st = { day: 0, amt: DATA.default_amt, sort: "amt", ma: true };
 try { const s = JSON.parse(localStorage.getItem("bo_scan") || "{}"); Object.assign(st, s); } catch (e) {}
+let WATCH = {};
+try { WATCH = JSON.parse(localStorage.getItem("bo_watch") || "{}"); } catch (e) {}
+const saveWatch = () => { try { localStorage.setItem("bo_watch", JSON.stringify(WATCH)); } catch (e) {} };
+const BYCODE = Object.fromEntries(DATA.items.map(x => [x.code, x]));
 const save = () => { try { localStorage.setItem("bo_scan", JSON.stringify({ amt: st.amt, sort: st.sort, ma: st.ma })); } catch (e) {} };
 
 const fmt = n => n == null ? "-" : Math.round(n).toLocaleString("ko-KR");
@@ -77,11 +86,13 @@ document.getElementById("rules").innerHTML =
   (DATA.diag ? `이번 스캔(거래대금 200억 기준) 통과 종목 수: 거래대금·상승률 ${DATA.diag.amt_rise}개 → BB 돌파 ${DATA.diag.bb}개 → 5&gt;20 ${DATA.diag.ma}개.<br>` : "") +
   `한 종목에 장대양봉이 여러 번 나왔으면 가장 최근 것을 기준으로 분류해요. 거래대금 옆 '추정'은 데이터에 거래대금이 없어 (고+저+종)/3×거래량으로 계산한 값이에요.`;
 
-function pool() { return DATA.items.filter(x => x.bo_amt >= st.amt && (!st.ma || x.ma_ok_bo)); }
+function pool() { return DATA.items.filter(x => x.day <= 5 && x.bo_amt >= st.amt && (!st.ma || x.ma_ok_bo)); }
 
 function renderTabs() {
   const p = pool();
-  document.getElementById("tabs").innerHTML = DAYS.map((t, i) =>
+  document.getElementById("tabs").innerHTML =
+    `<button class="tab ${st.day === -1 ? "on" : ""}" data-d="-1">★ 관심<span class="n">${Object.keys(WATCH).length}</span></button>` +
+    DAYS.map((t, i) =>
     `<button class="tab ${st.day === i ? "on" : ""}" data-d="${i}">${t}<span class="n">${p.filter(x => x.day === i).length}</span></button>`).join("");
   document.getElementById("bar").innerHTML =
     AMTS.map(a => `<button class="chip ${st.amt === a ? "on" : ""}" data-a="${a}">≥${a >= 1000 ? a / 1000 + "천" : a}억</button>`).join("") +
@@ -123,7 +134,7 @@ function chart(c) {
   }
   const bx = x(c.bo);
   return `<svg viewBox="0 0 ${W} ${H + VH + 8}" role="img" aria-label="최근 ${n}일 일봉 차트">
-    <rect x="${bx - bw / 2}" y="0" width="${bw}" height="${H + VH + 8}" fill="var(--up)" opacity=".08"/>
+    <rect x="${c.bo < 0 ? -99 : bx - bw / 2}" y="0" width="${bw}" height="${H + VH + 8}" fill="var(--up)" opacity=".08"/>
     <path d="${area}" fill="var(--sub)" opacity=".08"/>
     ${line(c.u, "#e5484d", 1, true)}${line(c.lo, "#1a9b5c", 1, true)}
     ${line(c.m20, "#f59e0b", 1.3)}${line(c.m5, "var(--ink)", 1)}
@@ -131,7 +142,8 @@ function chart(c) {
   </svg>`;
 }
 
-function card(x) {
+function card(x, watchMode) {
+  const w = WATCH[x.code];
   const rise = Math.max(x.bo_rise_prev ?? -99, x.bo_rise_open ?? -99);
   const tags = [];
   if (x.day > 0) {
@@ -144,9 +156,14 @@ function card(x) {
   return `<div class="card">
     <div class="top">
       <div><a class="nm" href="https://m.stock.naver.com/domestic/stock/${x.code}/total" target="_blank" rel="noopener">${x.name}</a>
-        <div class="cd">${x.code} · ${x.market || ""} · 양봉 ${x.bo_date}</div></div>
-      <div class="px"><b class="${cls(x.cur_chg)}">${fmt(x.cur)}</b><span class="${cls(x.cur_chg)}">${sg(x.cur_chg, 2)}</span></div>
+        <div class="cd">${x.code} · ${x.market || ""} · 양봉 ${x.bo_date} (D+${x.day})</div></div>
+      <div style="display:flex;gap:6px;align-items:flex-start"><div class="px"><b class="${cls(x.cur_chg)}">${fmt(x.cur)}</b><span class="${cls(x.cur_chg)}">${sg(x.cur_chg, 2)}</span></div>
+      <button class="star ${w ? "on" : ""}" data-w="${x.code}" aria-label="관심종목">${w ? "★" : "☆"}</button></div>
     </div>
+    ${w && watchMode ? (() => { const r = (x.cur / w.p - 1) * 100; return `<div class="wbox">
+      <div><div class="k">등록일</div><div class="v">${w.d.slice(5)}</div></div>
+      <div><div class="k">등록가</div><div class="v">${fmt(w.p)}</div></div>
+      <div><div class="k">등록 후</div><div class="v ${cls(r)}">${sg(r)}</div></div></div>`; })() : ""}
     ${chart(x.chart)}
     <div class="legend"><span><i style="background:var(--ink)"></i>5일</span><span><i style="background:#f59e0b"></i>20일</span><span><i style="background:#e5484d"></i>BB상단</span><span><i style="background:#1a9b5c"></i>BB하단</span><span>음영 = 양봉일</span></div>
     <div class="grid" style="margin-top:10px">
@@ -161,7 +178,25 @@ function card(x) {
   </div>`;
 }
 
+function renderWatch() {
+  const codes = Object.keys(WATCH).sort((a, b) => (WATCH[b].d > WATCH[a].d ? 1 : -1));
+  const cards = codes.map(c => BYCODE[c] ? card(BYCODE[c], true) :
+    `<div class="card"><div class="top"><div><div class="nm">${WATCH[c].n}</div>
+      <div class="cd">${c} · 추적 기간(양봉 후 ${DATA.track_days || 40}거래일)이 끝났어요</div></div>
+      <button class="star on" data-w="${c}">★</button></div>
+      <div class="tags"><a class="tag" href="https://m.stock.naver.com/domestic/stock/${c}/total" target="_blank" rel="noopener">네이버에서 보기</a>
+      <span class="tag">등록 ${WATCH[c].d} · ${fmt(WATCH[c].p)}원</span></div></div>`).join("");
+  document.getElementById("list").innerHTML = (cards ||
+    `<div class="empty">관심종목이 없어요.<br>다른 탭의 카드에서 ☆를 눌러 등록하세요.</div>`) +
+    `<details><summary>관심목록 백업·옮기기</summary>
+      <p>관심목록은 이 휴대폰 브라우저에만 저장돼요. 아래 내용을 복사해 두면 다른 기기나 브라우저에서 붙여넣어 불러올 수 있어요.</p>
+      <textarea id="wio">${JSON.stringify(WATCH)}</textarea>
+      <button class="btn" id="wcopy">복사</button><button class="btn" id="wload">붙여넣은 내용 불러오기</button>
+    </details>`;
+}
+
 function renderList() {
+  if (st.day === -1) return renderWatch();
   const key = { amt: x => -x.bo_amt, rise: x => -Math.max(x.bo_rise_prev, x.bo_rise_open), vsbo: x => -(x.vs_bo ?? 0), retr: x => x.retrace ?? 999 }[st.sort];
   const arr = pool().filter(x => x.day === st.day).sort((a, b) => key(a) - key(b));
   document.getElementById("list").innerHTML = arr.length ? arr.map(card).join("") :
@@ -170,6 +205,15 @@ function renderList() {
 
 function render() { renderTabs(); renderList(); }
 document.addEventListener("click", e => {
+  if (e.target.id === "wcopy") { const a = document.getElementById("wio"); a.select(); try { navigator.clipboard.writeText(a.value); } catch (er) { document.execCommand("copy"); } e.target.textContent = "복사됨"; return; }
+  if (e.target.id === "wload") { try { const v = JSON.parse(document.getElementById("wio").value); Object.assign(WATCH, v); saveWatch(); render(); } catch (er) { e.target.textContent = "형식이 맞지 않아요"; } return; }
+  const sw = e.target.closest("[data-w]");
+  if (sw) {
+    const c = sw.dataset.w, x = BYCODE[c];
+    if (WATCH[c]) delete WATCH[c];
+    else WATCH[c] = { d: DATA.base_date, p: x ? x.cur : 0, n: x ? x.name : c };
+    saveWatch(); renderTabs(); renderList(); return;
+  }
   const t = e.target.closest("[data-d],[data-a],[data-m]"); if (!t) return;
   if (t.dataset.m != null) { st.ma = !st.ma; save(); }
   if (t.dataset.d != null) st.day = +t.dataset.d;
