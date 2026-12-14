@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>장대양봉 스캐너</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--ink:#16181d;--sub:#6b7280;--line:#e5e7eb;--up:#e5484d;--dn:#3b6fe0;--acc:#16181d;--ok:#1a9b5c;--warn:#c2410c}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#181b21;--ink:#eceef2;--sub:#9aa1ad;--line:#2a2e36;--acc:#eceef2}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;-webkit-font-smoothing:antialiased}
+header{position:sticky;top:0;z-index:5;background:var(--bg);padding:14px 14px 0;padding-top:max(14px,env(safe-area-inset-top))}
+h1{font-size:19px;margin:0 0 2px;letter-spacing:-.3px}
+.meta{font-size:12px;color:var(--sub)}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding:12px 0 8px;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{flex:0 0 auto;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:8px 13px;font-size:14px;font-weight:600}
+.tab .n{font-size:12px;color:var(--sub);margin-left:4px;font-weight:500}
+.tab.on{background:var(--acc);color:var(--bg);border-color:var(--acc)}
+.tab.on .n{color:var(--bg);opacity:.75}
+.bar{display:flex;gap:6px;align-items:center;padding:0 0 10px;overflow-x:auto;scrollbar-width:none}
+.bar::-webkit-scrollbar{display:none}
+.chip{flex:0 0 auto;font-size:12.5px;border:1px solid var(--line);background:transparent;color:var(--sub);border-radius:8px;padding:6px 9px}
+.chip.on{color:var(--ink);border-color:var(--ink);font-weight:600}
+select{font-size:12.5px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:6px 6px;margin-left:auto}
+main{padding:0 12px 40px}
+.card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:12px;border:1px solid var(--line)}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.nm{font-size:17px;font-weight:700;color:var(--ink);text-decoration:none}
+.cd{font-size:12px;color:var(--sub);margin-top:2px}
+.px{text-align:right}
+.px b{font-size:17px;display:block}
+.up{color:var(--up)}.dn{color:var(--dn)}
+.px span{font-size:12.5px}
+svg{display:block;width:100%;height:auto;margin:10px 0 8px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px 6px}
+.k{font-size:11px;color:var(--sub)}
+.v{font-size:14px;font-weight:600;margin-top:1px;font-variant-numeric:tabular-nums}
+.tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:10px}
+.tag{font-size:11.5px;padding:3px 7px;border-radius:6px;background:var(--bg);color:var(--sub)}
+.tag.g{color:var(--ok)}.tag.r{color:var(--warn)}
+.empty{text-align:center;color:var(--sub);padding:50px 10px;font-size:14px;line-height:1.6}
+.legend{font-size:11px;color:var(--sub);display:flex;gap:10px;flex-wrap:wrap}
+.legend i{display:inline-block;width:10px;height:2px;vertical-align:middle;margin-right:3px}
+details{font-size:12.5px;color:var(--sub);margin:0 0 10px}
+details p{margin:6px 0;line-height:1.55}
+</style>
+</head>
+<body>
+<header>
+  <h1>장대양봉 스캐너</h1>
+  <div class="meta" id="meta"></div>
+  <div class="tabs" id="tabs"></div>
+  <div class="bar" id="bar"></div>
+</header>
+<main>
+  <details><summary>장대양봉 조건</summary><p id="rules"></p></details>
+  <div id="list"></div>
+</main>
+<script>
+const DATA = /*__DATA__*/null;
+const AMTS = [2000, 1000, 500, 200];
+const DAYS = ["출현일", "1일차", "2일차", "3일차", "4일차", "5일차"];
+const st = { day: 0, amt: DATA.default_amt, sort: "amt" };
+try { const s = JSON.parse(localStorage.getItem("bo_scan") || "{}"); Object.assign(st, s); } catch (e) {}
+const save = () => { try { localStorage.setItem("bo_scan", JSON.stringify({ amt: st.amt, sort: st.sort })); } catch (e) {} };
+
+const fmt = n => n == null ? "-" : Math.round(n).toLocaleString("ko-KR");
+const sg = (n, d = 1) => n == null ? "-" : (n > 0 ? "+" : "") + n.toFixed(d) + "%";
+const cls = n => n > 0 ? "up" : n < 0 ? "dn" : "";
+const amtTxt = a => a >= 10000 ? (a / 10000).toFixed(2) + "조" : fmt(a) + "억";
+
+document.getElementById("meta").textContent =
+  `기준일 ${DATA.base_date} · 갱신 ${DATA.generated} KST`;
+document.getElementById("rules").innerHTML =
+  `출현일 기준으로 ① 거래대금 ≥ 선택한 기준 ② 전일 종가 또는 시가 대비 +${DATA.rules.rise}% 이상 ③ 종가 &gt; 볼린저밴드(${DATA.rules.bb}) 상단 ④ 5일선 &gt; 20일선.<br>` +
+  `한 종목에 장대양봉이 여러 번 나왔으면 가장 최근 것을 기준으로 분류해요. 거래대금 옆 '추정'은 데이터에 거래대금이 없어 (고+저+종)/3×거래량으로 계산한 값이에요.`;
+
+function pool() { return DATA.items.filter(x => x.bo_amt >= st.amt); }
+
+function renderTabs() {
+  const p = pool();
+  document.getElementById("tabs").innerHTML = DAYS.map((t, i) =>
+    `<button class="tab ${st.day === i ? "on" : ""}" data-d="${i}">${t}<span class="n">${p.filter(x => x.day === i).length}</span></button>`).join("");
+  document.getElementById("bar").innerHTML =
+    AMTS.map(a => `<button class="chip ${st.amt === a ? "on" : ""}" data-a="${a}">≥${a >= 1000 ? a / 1000 + "천" : a}억</button>`).join("") +
+    `<select id="sort">
+      <option value="amt">거래대금순</option><option value="rise">상승률순</option>
+      <option value="vsbo">양봉 종가 대비순</option><option value="retr">되돌림 적은순</option>
+    </select>`;
+  document.getElementById("sort").value = st.sort;
+}
+
+function chart(c) {
+  const W = 340, H = 150, VH = 34, pad = 2, n = c.c.length;
+  const vals = [...c.h, ...c.l, ...c.u.filter(v => v != null), ...c.lo.filter(v => v != null)];
+  const mx = Math.max(...vals), mn = Math.min(...vals);
+  const y = v => pad + (mx - v) / (mx - mn || 1) * (H - pad * 2);
+  const bw = W / n, x = i => i * bw + bw / 2;
+  const line = (arr, col, w, dash) => {
+    let d = "", on = false;
+    arr.forEach((v, i) => { if (v == null) { on = false; return; } d += (on ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1); on = true; });
+    return `<path d="${d}" fill="none" stroke="${col}" stroke-width="${w}" ${dash ? 'stroke-dasharray="3 2"' : ""}/>`;
+  };
+  // BB 영역
+  let area = "";
+  const idx = c.u.map((v, i) => v != null && c.lo[i] != null ? i : -1).filter(i => i >= 0);
+  if (idx.length) {
+    area = "M" + idx.map(i => x(i).toFixed(1) + " " + y(c.u[i]).toFixed(1)).join("L") +
+      "L" + idx.slice().reverse().map(i => x(i).toFixed(1) + " " + y(c.lo[i]).toFixed(1)).join("L") + "Z";
+  }
+  const vmax = Math.max(...c.v) || 1;
+  let candles = "", vols = "";
+  for (let i = 0; i < n; i++) {
+    const up = c.c[i] >= c.o[i], col = up ? "var(--up)" : "var(--dn)";
+    const t = y(Math.max(c.o[i], c.c[i])), b = y(Math.min(c.o[i], c.c[i]));
+    candles += `<line x1="${x(i)}" x2="${x(i)}" y1="${y(c.h[i])}" y2="${y(c.l[i])}" stroke="${col}" stroke-width="1"/>` +
+      `<rect x="${x(i) - bw * .36}" y="${t}" width="${bw * .72}" height="${Math.max(1, b - t)}" fill="${col}"/>`;
+    const vh = c.v[i] / vmax * (VH - 2);
+    vols += `<rect x="${x(i) - bw * .36}" y="${H + 6 + VH - vh}" width="${bw * .72}" height="${vh}" fill="${col}" opacity="${i === c.bo ? 1 : .45}"/>`;
+  }
+  const bx = x(c.bo);
+  return `<svg viewBox="0 0 ${W} ${H + VH + 8}" role="img" aria-label="최근 ${n}일 일봉 차트">
+    <rect x="${bx - bw / 2}" y="0" width="${bw}" height="${H + VH + 8}" fill="var(--up)" opacity=".08"/>
+    <path d="${area}" fill="var(--sub)" opacity=".08"/>
+    ${line(c.u, "#e5484d", 1, true)}${line(c.lo, "#1a9b5c", 1, true)}
+    ${line(c.m20, "#f59e0b", 1.3)}${line(c.m5, "var(--ink)", 1)}
+    ${candles}${vols}
+  </svg>`;
+}
+
+function card(x) {
+  const rise = Math.max(x.bo_rise_prev ?? -99, x.bo_rise_open ?? -99);
+  const tags = [];
+  if (x.day > 0) {
+    tags.push(x.hold_mid ? `<span class="tag g">양봉 중간값(${fmt(x.body_mid)}) 위</span>` : `<span class="tag r">양봉 중간값(${fmt(x.body_mid)}) 이탈</span>`);
+    tags.push(x.above_ma20 ? `<span class="tag g">20일선 위</span>` : `<span class="tag r">20일선 이탈</span>`);
+    tags.push(x.ma5_gt_20 ? `<span class="tag g">5 &gt; 20 유지</span>` : `<span class="tag r">5 &lt; 20</span>`);
+    if (x.vol_ratio != null) tags.push(`<span class="tag ${x.vol_ratio <= 50 ? "g" : ""}">거래량 양봉일의 ${x.vol_ratio}%</span>`);
+  }
+  if (x.pctb != null) tags.push(`<span class="tag">%B ${x.pctb}</span>`);
+  return `<div class="card">
+    <div class="top">
+      <div><a class="nm" href="https://m.stock.naver.com/domestic/stock/${x.code}/total" target="_blank" rel="noopener">${x.name}</a>
+        <div class="cd">${x.code} · ${x.market || ""} · 양봉 ${x.bo_date}</div></div>
+      <div class="px"><b class="${cls(x.cur_chg)}">${fmt(x.cur)}</b><span class="${cls(x.cur_chg)}">${sg(x.cur_chg, 2)}</span></div>
+    </div>
+    ${chart(x.chart)}
+    <div class="legend"><span><i style="background:var(--ink)"></i>5일</span><span><i style="background:#f59e0b"></i>20일</span><span><i style="background:#e5484d"></i>BB상단</span><span><i style="background:#1a9b5c"></i>BB하단</span><span>음영 = 양봉일</span></div>
+    <div class="grid" style="margin-top:10px">
+      <div><div class="k">양봉 거래대금</div><div class="v">${amtTxt(x.bo_amt)}${x.amt_est ? '<span class="k"> 추정</span>' : ""}</div></div>
+      <div><div class="k">양봉 상승률</div><div class="v up">${sg(rise)}</div></div>
+      <div><div class="k">저점→고점</div><div class="v">${x.from_low == null ? "-" : "+" + x.from_low + "%"}</div></div>
+      <div><div class="k">양봉 종가 대비</div><div class="v ${cls(x.vs_bo)}">${x.day ? sg(x.vs_bo) : "-"}</div></div>
+      <div><div class="k">고점 대비</div><div class="v ${cls(x.from_peak)}">${sg(x.from_peak)}</div></div>
+      <div><div class="k">되돌림</div><div class="v">${x.retrace == null ? "-" : x.retrace + "%"}</div></div>
+    </div>
+    <div class="tags">${tags.join("")}</div>
+  </div>`;
+}
+
+function renderList() {
+  const key = { amt: x => -x.bo_amt, rise: x => -Math.max(x.bo_rise_prev, x.bo_rise_open), vsbo: x => -(x.vs_bo ?? 0), retr: x => x.retrace ?? 999 }[st.sort];
+  const arr = pool().filter(x => x.day === st.day).sort((a, b) => key(a) - key(b));
+  document.getElementById("list").innerHTML = arr.length ? arr.map(card).join("") :
+    `<div class="empty">${DAYS[st.day]}에 해당하는 종목이 없어요.<br>거래대금 기준을 낮춰 보세요.</div>`;
+}
+
+function render() { renderTabs(); renderList(); }
+document.addEventListener("click", e => {
+  const t = e.target.closest("[data-d],[data-a]"); if (!t) return;
+  if (t.dataset.d != null) st.day = +t.dataset.d;
+  if (t.dataset.a != null) { st.amt = +t.dataset.a; save(); }
+  render(); window.scrollTo({ top: 0 });
+});
+document.addEventListener("change", e => { if (e.target.id === "sort") { st.sort = e.target.value; save(); renderList(); } });
+render();
+</script>
+</body>
+</html>
