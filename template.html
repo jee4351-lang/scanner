@@ -55,6 +55,12 @@ textarea{width:100%;height:70px;font-size:12px;border:1px solid var(--line);bord
 #modal{display:none;position:fixed;inset:0;z-index:20;background:var(--card);padding:max(14px,env(safe-area-inset-top)) 12px 20px;overflow:auto}
 .mhead{display:flex;justify-content:space-between;align-items:center;font-size:17px}
 .info{font-size:12.5px;min-height:36px;line-height:1.5;font-variant-numeric:tabular-nums}
+.links{display:flex;gap:5px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.links .chip{text-decoration:none;color:var(--ink)}
+#dd{display:none;position:fixed;z-index:15;min-width:180px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.15);padding:6px}
+#dd button{display:flex;justify-content:space-between;width:100%;border:0;background:none;color:var(--ink);font-size:15px;padding:11px 12px;border-radius:8px;text-align:left}
+#dd button.on{background:var(--bg);font-weight:700}
+#dd .n{color:var(--sub);font-size:13px}
 details{font-size:12.5px;color:var(--sub);margin:0 0 10px}
 details p{margin:6px 0;line-height:1.55}
 </style>
@@ -64,6 +70,7 @@ details p{margin:6px 0;line-height:1.55}
   <h1>장대양봉 스캐너</h1>
   <div class="meta" id="meta"></div>
   <div class="tabs" id="tabs"></div>
+  <div id="dd"></div>
   <div class="bar" id="bar"></div>
 </header>
 <div id="modal"></div>
@@ -79,8 +86,9 @@ const st = { day: 0, amt: DATA.default_amt, sort: "amt", ma: true, near: 5 };
 const NEARS = [3, 5, 8];
 // 탭: -1 관심, -2 20일선 근접, 0~5 일차, 6 = 6~15일
 const inTab = (x, d) => d === -2 ? x.day >= 1 && x.ma20_gap != null && Math.abs(x.ma20_gap) <= st.near
-  : d === 6 ? x.day >= 6 && x.day <= 15 : x.day === d;
-const TABNAME = d => d === -2 ? "20일선 근접" : d === 6 ? "6~15일" : DAYS[d];
+  : d === 6 ? x.day >= 6 && x.day <= 15 : d === 7 ? x.day >= 1 && x.day <= 5 : x.day === d;
+const TABNAME = d => d === -2 ? "20일선 근접" : d === 6 ? "6~15일" : d === 7 ? "1~5일차 전체" : DAYS[d];
+let ddOpen = false;
 try { const s = JSON.parse(localStorage.getItem("bo_scan") || "{}"); Object.assign(st, s); } catch (e) {}
 let WATCH = {};
 try { WATCH = JSON.parse(localStorage.getItem("bo_watch") || "{}"); } catch (e) {}
@@ -106,8 +114,16 @@ function renderTabs() {
   const p = pool();
   document.getElementById("tabs").innerHTML =
     `<button class="tab ${st.day === -1 ? "on" : ""}" data-d="-1">★ 관심<span class="n">${Object.keys(WATCH).length}</span></button>` +
-    [-2, 0, 1, 2, 3, 4, 5, 6].map(i =>
-    `<button class="tab ${st.day === i ? "on" : ""}" data-d="${i}">${TABNAME(i)}<span class="n">${p.filter(x => inTab(x, i)).length}</span></button>`).join("");
+    [-2, 0].map(i =>
+    `<button class="tab ${st.day === i ? "on" : ""}" data-d="${i}">${TABNAME(i)}<span class="n">${p.filter(x => inTab(x, i)).length}</span></button>`).join("") +
+    (() => { const sel = st.day >= 1 && st.day <= 5 || st.day === 7;
+      return `<button class="tab ${sel ? "on" : ""}" id="ddbtn">${sel && st.day !== 7 ? DAYS[st.day] : "1~5일차"}<span class="n">${p.filter(x => inTab(x, sel ? st.day : 7)).length}</span> ▾</button>`; })() +
+    `<button class="tab ${st.day === 6 ? "on" : ""}" data-d="6">${TABNAME(6)}<span class="n">${p.filter(x => inTab(x, 6)).length}</span></button>`;
+  const dd = document.getElementById("dd");
+  dd.innerHTML = [7, 1, 2, 3, 4, 5].map(i =>
+    `<button class="${st.day === i ? "on" : ""}" data-d="${i}">${TABNAME(i)}<span class="n">${p.filter(x => inTab(x, i)).length}</span></button>`).join("");
+  dd.style.display = ddOpen ? "block" : "none";
+  if (ddOpen) { const r = document.getElementById("ddbtn").getBoundingClientRect(); dd.style.left = Math.max(8, Math.min(r.left, innerWidth - 190)) + "px"; dd.style.top = r.bottom + 6 + "px"; }
   document.getElementById("bar").innerHTML =
     AMTS.map(a => `<button class="chip ${st.amt === a ? "on" : ""}" data-a="${a}">≥${a >= 1000 ? a / 1000 + "천" : a}억</button>`).join("") +
     `<button class="chip ${st.ma ? "on" : ""}" data-m="1">5&gt;20 ${st.ma ? "켬" : "끔"}</button>` +
@@ -176,8 +192,7 @@ function chartBlock(code, big) {
   const v = view(code);
   return `<div class="cw ${big ? "big" : ""}" data-c="${code}">${chartSVG(code, big)}</div>
     <div class="pc">${PERIODS.map(([t, k]) => `<button class="chip ${Math.abs(v.n - Math.min(k, BYCODE[code].chart.c.length)) < 1 ? "on" : ""}" data-p="${k}" data-c="${code}">${t}</button>`).join("")}
-    ${big ? "" : `<button class="chip" data-full="${code}">⤢ 크게</button>`}
-    <a class="chip" href="${tvUrl(code)}" target="_blank" rel="noopener" style="text-decoration:none">TV</a></div>
+    ${big ? "" : `<button class="chip" data-full="${code}">⤢ 크게</button>`}</div>
     ${big ? `<div class="info" id="info"></div>` : ""}`;
 }
 function redraw(code, light) {
@@ -193,8 +208,9 @@ function infoAt(code, i) {
 }
 function openFull(code) {
   const x = BYCODE[code], m = document.getElementById("modal");
-  m.innerHTML = `<div class="mhead"><div><b>${x.name}</b> <span class="k">${x.code}</span></div><div><a class="btn" href="${tvUrl(code)}" target="_blank" rel="noopener" style="text-decoration:none;display:inline-block">트레이딩뷰</a><button class="btn" id="mclose">닫기</button></div></div>
+  m.innerHTML = `<div class="mhead"><div><b>${x.name}</b> <span class="k">${x.code}</span></div><button class="btn" id="mclose">닫기</button></div>
     <div class="cwrap" data-c="${code}" data-big="1">${chartBlock(code, true)}</div>
+    ${linkRow(code)}
     <div class="legend">두 손가락으로 벌리거나 오므려 기간 조절 · 좌우로 끌어서 이동 · 누르고 있으면 그날 시세</div>`;
   m.style.display = "block"; document.body.style.overflow = "hidden";
 }
@@ -248,6 +264,14 @@ function closeFull() { const m = document.getElementById("modal"); m.style.displ
 })();
 
 const tvUrl = code => `https://www.tradingview.com/chart/?symbol=KRX%3A${code}`;
+const LINKS = [
+  ["트레이딩뷰", tvUrl],
+  ["알파스퀘어", c => `https://alphasquare.co.kr/home/stock-summary?code=${c}`],
+  ["증권플러스", c => `https://stockplus.com/m/stocks/KOREA-A${c}`],
+  ["네이버", c => `https://m.stock.naver.com/domestic/stock/${c}/total`],
+];
+const linkRow = code => `<div class="links">${LINKS.map(([t, f]) =>
+  `<a class="chip" href="${f(code)}" target="_blank" rel="noopener">${t}</a>`).join("")}</div>`;
 function tvFile(codes) {
   const blob = new Blob([codes.map(c => "KRX:" + c).join(",")], { type: "text/plain" });
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
@@ -288,6 +312,7 @@ function card(x, watchMode) {
       <div><div class="k">되돌림</div><div class="v">${x.retrace == null ? "-" : x.retrace + "%"}</div></div>
     </div>
     <div class="tags">${tags.join("")}</div>
+    ${linkRow(x.code)}
   </div>`;
 }
 
@@ -322,6 +347,8 @@ function renderList() {
 
 function render() { renderTabs(); renderList(); }
 document.addEventListener("click", e => {
+  if (e.target.closest("#ddbtn")) { ddOpen = !ddOpen; renderTabs(); return; }
+  if (ddOpen && !e.target.closest("#dd")) { ddOpen = false; renderTabs(); }
   if (e.target.id === "tvexp") { tvFile(Object.keys(WATCH)); return; }
   if (e.target.id === "mclose") { closeFull(); return; }
   const pb = e.target.closest("[data-p]");
@@ -339,7 +366,7 @@ document.addEventListener("click", e => {
   const nb = e.target.closest("[data-n]"); if (nb) { st.near = +nb.dataset.n; save(); render(); return; }
   const t = e.target.closest("[data-d],[data-a],[data-m]"); if (!t) return;
   if (t.dataset.m != null) { st.ma = !st.ma; save(); }
-  if (t.dataset.d != null) { st.day = +t.dataset.d; if (st.day === -2) st.sort = "gap"; else if (st.sort === "gap") st.sort = "amt"; }
+  if (t.dataset.d != null) { ddOpen = false; st.day = +t.dataset.d; if (st.day === -2) st.sort = "gap"; else if (st.sort === "gap") st.sort = "amt"; }
   if (t.dataset.a != null) { st.amt = +t.dataset.a; save(); }
   render(); window.scrollTo({ top: 0 });
 });
